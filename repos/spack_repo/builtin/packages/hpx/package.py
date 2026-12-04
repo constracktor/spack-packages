@@ -202,6 +202,37 @@ class Hpx(CMakePackage, CudaPackage, ROCmPackage):
 
     # Patches and one-off conflicts
 
+    # HPX 2.x uses Spack's stdexec instead of letting HPX fetch it
+    depends_on("stdexec@0.11.0", when="@2:2,master: ~cuda")
+    # With +cuda, stdexec needs the nvcc workarounds HPX applies when it fetches
+    # stdexec (cmake/HPX_Stdexec*Nvcc*.patch), rebased onto 0.11.0. The sets of
+    # HPX 2.0.0 and master differ.
+    depends_on(
+        "stdexec@0.11.0",
+        when="@2:2 +cuda",
+        patches=[
+            patch("stdexec-0.11-nvcc-workarounds.patch"),
+            patch("stdexec-0.11-nvcc-inline-scheduler.patch"),
+            patch("stdexec-0.11-nvcc-async-scope.patch"),
+            patch("stdexec-0.11-nvcc-gcc13.patch"),
+            patch("stdexec-0.11-nvcc-diagnostics.patch"),
+        ],
+    )
+    depends_on(
+        "stdexec@0.11.0",
+        when="@master +cuda",
+        patches=[
+            patch("stdexec-0.11-nvcc-master-workarounds.patch"),
+            patch("stdexec-0.11-nvcc-async-scope.patch"),
+            patch("stdexec-0.11-nvcc-master-gcc13.patch"),
+            patch("stdexec-0.11-nvcc-diagnostics.patch"),
+            patch("stdexec-0.11-nvcc-master-structured-binding-size.patch"),
+        ],
+    )
+    # stdexec 0.11.0 removed tag_invoke, which HPX 2.0.0 only re-exported without
+    # using it; this patch (HPX 7a38f88c6a) drops the re-exports.
+    patch("hpx-2.0.0-no-stdexec-tag-invoke.patch", when="@2.0.0")
+
     # Asio 1.34.0 removed io_context::work, used by HPX before 2.0:
     # https://github.com/chriskohlhoff/asio/commit/a70f2df321ff40c1809773c2c09986745abf8d20.
     conflicts("^asio@1.34:", when="@:1")
@@ -259,6 +290,13 @@ class Hpx(CMakePackage, CudaPackage, ROCmPackage):
             args.append(self.define("HPX_WITH_{0}".format(value.upper()), condition in self.spec))
         return args
 
+    def flag_handler(self, name, flags):
+        if name == "cxxflags" and self.spec.satisfies("@2:2,master: +cuda"):
+            # HPX defines this itself only when it fetches stdexec; without it
+            # nvcc 12.8 with gcc 13 crashes on sender instantiations
+            flags = flags + ["-DSTDEXEC_DEMANGLE_SENDER_NAMES"]
+        return (None, None, flags)
+
     def cmake_args(self):
         spec, args = self.spec, []
 
@@ -299,11 +337,17 @@ class Hpx(CMakePackage, CudaPackage, ROCmPackage):
         ]
 
         if spec.satisfies("@2:"):
-            # HPX 2.0 fetches stdexec (a pinned commit, which it patches) while
-            # it is configured: Spack has no stdexec version that works with it
             args += [self.define("HPX_WITH_CXX_MODULES", False)]
+            if spec.satisfies("^stdexec"):
+                # Use Spack's stdexec instead of letting HPX fetch it at configure time
+                args += [
+                    self.define("HPX_WITH_FETCH_STDEXEC", False),
+                    self.define("Stdexec_ROOT", spec["stdexec"].prefix),
+                ]
             if spec.satisfies("+cuda"):
                 args += [self.define_from_variant("HPX_WITH_THRUST", "thrust")]
+                if spec.satisfies("^stdexec"):
+                    args += [self.define("CMAKE_CUDA_FLAGS", "-DSTDEXEC_DEMANGLE_SENDER_NAMES")]
 
         # Enable unity builds when available
         if spec.satisfies("@1.7:"):

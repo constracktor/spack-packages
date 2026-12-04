@@ -1,0 +1,16 @@
+diff --git a/include/stdexec/__detail/__inline_scheduler.hpp b/include/stdexec/__detail/__inline_scheduler.hpp
+index 44f84ab4..52972834 100644
+--- a/include/stdexec/__detail/__inline_scheduler.hpp
++++ b/include/stdexec/__detail/__inline_scheduler.hpp
+@@ -95,7 +95,11 @@ namespace STDEXEC
+   };
+ 
+ #  if !defined(__CUDACC__)
++#if STDEXEC_NVCC()
++  static_assert(__completes_inline<set_value_t, __inline_attrs>);
++#else
+   static_assert(__completes_inline<set_value_t, env_of_t<schedule_result_t<inline_scheduler>>>);
++#endif
+ #  endif
+ }  // namespace STDEXEC
+ 
